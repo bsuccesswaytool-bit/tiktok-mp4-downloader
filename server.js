@@ -293,6 +293,29 @@ app.post("/api/download", async (req,res) => {
 });
 
 
+app.get("/privacy", (_req,res) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.type("html").send(`<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="index,follow"><title>นโยบายความเป็นส่วนตัว | TikTok MP4 Downloader</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6fa;color:#202638;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.75;padding:28px 16px}.wrap{max-width:820px;margin:0 auto;background:#fff;border:1px solid #e5e8ef;border-radius:18px;padding:clamp(22px,5vw,48px);box-shadow:0 10px 32px #18213a0d}h1{font-size:clamp(25px,4vw,34px);line-height:1.3;margin:0 0 8px}h2{font-size:19px;margin:28px 0 8px}p,li{color:#465064}.date{color:#7a8495;font-size:14px;margin-bottom:26px}.brand{font-weight:700;color:#4d55c7}a{color:#4d55c7}footer{border-top:1px solid #edf0f4;margin-top:32px;padding-top:18px;color:#7a8495;font-size:13px}
+</style></head><body><main class="wrap">
+<div class="brand">TikTok MP4 Downloader</div><h1>นโยบายความเป็นส่วนตัว</h1><div class="date">ปรับปรุงล่าสุด: 24 ธันวาคม 2569</div>
+<p>นโยบายนี้อธิบายวิธีที่บริการ TikTok MP4 Downloader ("บริการ") ประมวลผลข้อมูลเมื่อคุณส่งลิงก์วิดีโอ TikTok สาธารณะเพื่อดาวน์โหลดและรวมไฟล์เป็น MP4 หรือ ZIP</p>
+<h2>1. ข้อมูลที่ประมวลผล</h2><p>บริการประมวลผล URL ของวิดีโอ TikTok ที่คุณส่งมา และข้อมูลทางเทคนิคที่จำเป็นต่อการรับคำขอ ให้บริการ รักษาความปลอดภัย และตรวจสอบข้อผิดพลาด เราไม่ขอรหัสผ่านบัญชี TikTok จากผู้ใช้</p>
+<h2>2. วัตถุประสงค์การใช้ข้อมูล</h2><ul><li>รับและประมวลผลคำขอดาวน์โหลดวิดีโอที่ผู้ใช้ส่งมา</li><li>ตรวจสอบไฟล์วิดีโอและจัดทำไฟล์ ZIP ตามคำขอ</li><li>ดูแลความเสถียร ความปลอดภัย และแก้ไขปัญหาการให้บริการ</li></ul>
+<h2>3. ผู้ให้บริการภายนอก</h2><p>เพื่อให้บริการดาวน์โหลด ระบบอาจส่ง URL ที่ผู้ใช้ระบุไปยังผู้ให้บริการประมวลผลวิดีโอภายนอก เช่น TikWM และใช้ Railway เป็นโครงสร้างพื้นฐานสำหรับโฮสต์เซิร์ฟเวอร์ ผู้ให้บริการเหล่านี้อาจประมวลผลข้อมูลตามข้อกำหนดและนโยบายความเป็นส่วนตัวของตนเอง</p>
+<h2>4. การเก็บรักษาและลบข้อมูล</h2><p>ไฟล์วิดีโอและไฟล์ ZIP ถูกจัดเก็บชั่วคราวเท่าที่จำเป็นต่อการประมวลผลและส่งมอบไฟล์ สำหรับลิงก์ดาวน์โหลด ZIP ที่สร้างผ่านการเชื่อมต่อ MCP ลิงก์มีอายุไม่เกิน 30 นาที และระบบจะลบไฟล์ชั่วคราวเมื่อดาวน์โหลดเสร็จหรือหมดอายุ ส่วนคำขอผ่านหน้าเว็บ ระบบจะลบไฟล์ชั่วคราวหลังการส่งไฟล์สิ้นสุดลง</p>
+<h2>5. การเปิดเผยข้อมูล</h2><p>เราไม่ขายข้อมูลส่วนบุคคลให้บุคคลอื่น ข้อมูลอาจถูกส่งให้ผู้ให้บริการที่จำเป็นต่อการทำงานของบริการตามที่ระบุในข้อ 3 หรือเมื่อกฎหมายกำหนด</p>
+<h2>6. ความปลอดภัย</h2><p>เราดำเนินมาตรการที่เหมาะสมเพื่อป้องกันการเข้าถึงหรือเปิดเผยข้อมูลโดยไม่ได้รับอนุญาต อย่างไรก็ตาม การส่งข้อมูลผ่านอินเทอร์เน็ตไม่สามารถรับประกันความปลอดภัยได้อย่างสมบูรณ์</p>
+<h2>7. สิทธิและการติดต่อ</h2><p>คุณสามารถหยุดใช้บริการได้ทุกเมื่อ หากมีคำถามหรือคำร้องเกี่ยวกับความเป็นส่วนตัว สามารถติดต่อผู้ให้บริการตามที่อยู่ด้านล่าง</p>
+<p><strong>ผู้ให้บริการ: บริษัท บีซัคเซสเวย์ จำกัด</strong><br>ที่อยู่: ถ.บางพลี-ตำหรุ ต.บางพลีใหญ่ อ.บางพลี จ.สมุทรปราการ ประเทศไทย</p>
+<h2>8. การเปลี่ยนแปลงนโยบาย</h2><p>เราอาจปรับปรุงนโยบายนี้เมื่อมีการเปลี่ยนแปลงบริการ โดยจะแสดงฉบับล่าสุดบนหน้านี้</p>
+<footer>© บริษัท บีซัคเซสเวย์ จำกัด · TikTok MP4 Downloader</footer>
+</main></body></html>`);
+});
+
 app.get("/", (_req,res) => {
   res.type("html").send(`<!doctype html>
 <html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TikTok MP4 Downloader</title>
