@@ -20,9 +20,29 @@ function validTikTokUrl(raw) {
   } catch { return false; }
 }
 
+function verifyMp4(file) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("ffprobe", ["-v","error","-show_entries","format=format_name","-show_entries","stream=codec_type","-of","json",file], { stdio:["ignore","pipe","pipe"] });
+    let out = "", err = "";
+    child.stdout.on("data", d => out += d.toString());
+    child.stderr.on("data", d => err += d.toString());
+    child.on("error", reject);
+    child.on("close", code => {
+      if (code !== 0) return reject(new Error("ตรวจสอบไฟล์วิดีโอไม่ได้: " + (err || "ffprobe error")));
+      try {
+        const data = JSON.parse(out);
+        const formats = (data.format?.format_name || "").split(",");
+        const hasVideo = (data.streams || []).some(s => s.codec_type === "video");
+        if (!formats.includes("mp4") || !hasVideo) return reject(new Error("ไฟล์ที่ได้ไม่ใช่วิดีโอ MP4 ที่สมบูรณ์"));
+        resolve();
+      } catch { reject(new Error("ไฟล์วิดีโอเสียหายหรือรูปแบบไม่ถูกต้อง")); }
+    });
+  });
+}
+
 function runYtDlp(url, output) {
   return new Promise((resolve, reject) => {
-    const args = ["--no-warnings","--no-playlist","--max-filesize",String(MAX_BYTES),"-f","bv*+ba/b","--merge-output-format","mp4","-o",output,url];
+    const args = ["--no-warnings","--no-playlist","--max-filesize",String(MAX_BYTES),"-f","bv*+ba/b","--merge-output-format","mp4","--recode-video","mp4","--postprocessor-args","VideoRemuxer:-movflags +faststart","-o",output,url];
     const child = spawn("yt-dlp", args, { stdio:["ignore","ignore","pipe"] });
     let err = "";
     child.stderr.on("data", d => { err += d.toString(); if (err.length > 6000) err = err.slice(-6000); });
@@ -47,11 +67,14 @@ app.post("/api/download", async (req,res) => {
       const output = path.join(dir, prefix + ".%(ext)s");
       await runYtDlp(urls[i], output);
       const found = (await readdir(dir)).filter(f => f.startsWith(prefix + ".") && !f.endsWith(".part"));
-      const mp4 = found.find(f => f.toLowerCase().endsWith(".mp4")) || found[0];
-      if (!mp4) throw new Error("ไม่พบไฟล์วิดีโอจากลิงก์ลำดับ " + (i+1));
-      const info = await stat(path.join(dir,mp4));
+      const mp4 = found.find(f => f.toLowerCase().endsWith(".mp4"));
+      if (!mp4) throw new Error("ระบบแปลงวิดีโอลำดับ " + (i+1) + " เป็น MP4 ไม่สำเร็จ");
+      const fullPath = path.join(dir,mp4);
+      const info = await stat(fullPath);
+      if (info.size < 1024) throw new Error("ไฟล์ลำดับ " + (i+1) + " มีขนาดเล็กผิดปกติหรือดาวน์โหลดไม่ครบ");
       if (info.size > MAX_BYTES) throw new Error("ไฟล์ลำดับ " + (i+1) + " มีขนาดเกินกำหนด");
-      files.push({ name: prefix + ".mp4", path:path.join(dir,mp4) });
+      await verifyMp4(fullPath);
+      files.push({ name: prefix + ".mp4", path:fullPath });
     }
     res.setHeader("Content-Type","application/zip");
     res.setHeader("Content-Disposition",'attachment; filename="tiktok-videos.zip"');
