@@ -94,8 +94,14 @@ async function runYtDlp(url, output) {
     child.on("close", () => resolve(out.trim() || "TikTok ไม่ส่งรายการฟอร์แมตกลับมา"));
   });
   console.error("All yt-dlp attempts failed:", failures, "Available formats:", diagnostic);
+  const formatLines = diagnostic.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
+  const hasVideoFormat = formatLines.some(line => /\\b(?:mp4|webm|mov)\\b/i.test(line) && /\\b(?:avc|h264|h265|hevc|vp9|vp09|av01|none)\\b/i.test(line) && !/audio only/i.test(line));
+  const audioOnly = /audio only/i.test(diagnostic) && !hasVideoFormat;
+  if (audioOnly) {
+    throw new Error("TikTok ส่งข้อมูลกลับมาเฉพาะไฟล์เสียง ไม่พบสตรีมวิดีโอ จึงยังสร้าง MP4 ที่มีภาพไม่ได้\\nโปรดลองลิงก์วิดีโอสาธารณะอื่น หรือตรวจสอบว่าลิงก์นี้เปิดดูเป็นวิดีโอได้โดยไม่ต้องเข้าสู่ระบบ");
+  }
   const last = failures[failures.length - 1] || "ไม่ทราบสาเหตุ";
-  throw new Error("TikTok ไม่พบฟอร์แมตที่เลือกได้: " + last.slice(-900) + "\\nรายการฟอร์แมตที่ระบบเห็น: " + diagnostic.slice(-2200));
+  throw new Error("ดาวน์โหลดวิดีโอจาก TikTok ไม่สำเร็จ: " + last.slice(-700) + "\\nข้อมูลฟอร์แมตที่ระบบได้รับ: " + diagnostic.slice(-1200));
 }
 
 app.get("/health", (_req,res) => res.json({ ok:true, service:"TikTok MP4 Downloader" }));
