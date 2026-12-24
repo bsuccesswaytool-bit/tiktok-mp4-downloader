@@ -42,7 +42,7 @@ function verifyMp4(file) {
 
 function runYtDlp(url, output) {
   return new Promise((resolve, reject) => {
-    const args = ["--no-warnings","--no-playlist","--no-part","--max-filesize",String(MAX_BYTES),"-f","bestvideo+bestaudio/best","--merge-output-format","mp4","--recode-video","mp4","-o",output,url];
+    const args = ["--no-warnings","--no-playlist","--no-part","--max-filesize",String(MAX_BYTES),"--match-filter","hasvid","-f","best[ext=mp4][vcodec!=none]/best[vcodec!=none]/bestvideo*","--merge-output-format","mp4","--recode-video","mp4","--postprocessor-args","VideoConvertor:-movflags +faststart","-o",output,url];
     const child = spawn("yt-dlp", args, { stdio:["ignore","ignore","pipe"] });
     let err = "";
     child.stderr.on("data", d => { err += d.toString(); if (err.length > 6000) err = err.slice(-6000); });
