@@ -41,7 +41,7 @@ function verifyMp4(file) {
 }
 
 async function runYtDlp(url, output) {
-  const selectors = ["bv*+ba/b", "best[ext=mp4]/best", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best", "best"];
+  const selectors = ["bv*+ba/bv*", "bestvideo+bestaudio/bestvideo", "best[ext=mp4][vcodec!=none]", "best[vcodec!=none]"];
   const failures = [];
   for (let i = 0; i < selectors.length; i++) {
     const attemptOutput = output.replace("%(ext)s", "try" + (i + 1) + ".%(ext)s");
@@ -50,6 +50,7 @@ async function runYtDlp(url, output) {
       "--retries", "3", "--fragment-retries", "3", "--extractor-retries", "3",
       "--socket-timeout", "25", "--max-filesize", String(MAX_BYTES),
       "--js-runtimes", "node",
+      "--match-filter", "vcodec!=none",
       "-f", selectors[i], "--merge-output-format", "mp4", "--recode-video", "mp4",
       "--force-overwrites", "-o", attemptOutput, url
     ];
