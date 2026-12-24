@@ -40,15 +40,49 @@ function verifyMp4(file) {
   });
 }
 
-function runYtDlp(url, output) {
-  return new Promise((resolve, reject) => {
-    const args = ["--no-warnings","--no-playlist","--max-filesize",String(MAX_BYTES),"-f","bv*+ba/b","--merge-output-format","mp4","--recode-video","mp4","-o",output,url];
-    const child = spawn("yt-dlp", args, { stdio:["ignore","ignore","pipe"] });
-    let err = "";
-    child.stderr.on("data", d => { err += d.toString(); if (err.length > 6000) err = err.slice(-6000); });
-    child.on("error", reject);
-    child.on("close", code => { if (code === 0) resolve(); else { console.error("yt-dlp failed:", err); reject(new Error((err || "ดาวน์โหลดไม่สำเร็จ").slice(-1800))); } });
-  });
+async function runYtDlp(url, output) {
+  const selectors = ["bv*+ba/b", "best[ext=mp4]/best", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best", "best"];
+  const failures = [];
+  for (let i = 0; i < selectors.length; i++) {
+    const attemptOutput = output.replace("%(ext)s", "try" + (i + 1) + ".%(ext)s");
+    const args = [
+      "--no-playlist", "--no-warnings", "--no-progress",
+      "--retries", "3", "--fragment-retries", "3", "--extractor-retries", "3",
+      "--socket-timeout", "25", "--max-filesize", String(MAX_BYTES),
+      "--js-runtimes", "node",
+      "-f", selectors[i], "--merge-output-format", "mp4", "--recode-video", "mp4",
+      "--force-overwrites", "-o", attemptOutput, url
+    ];
+    const result = await new Promise(resolve => {
+      const child = spawn("yt-dlp", args, { stdio:["ignore","ignore","pipe"] });
+      let err = "";
+      child.stderr.on("data", d => { err += d.toString(); if (err.length > 6000) err = err.slice(-6000); });
+      child.on("error", e => resolve({ code: -1, error: e.message }));
+      child.on("close", code => resolve({ code, error: err }));
+    });
+    if (result.code === 0) {
+      const expectedPrefix = path.basename(attemptOutput).split("%")[0];
+      const candidates = (await readdir(path.dirname(output)))
+        .filter(name => name.startsWith(expectedPrefix) && name.toLowerCase().endsWith(".mp4"));
+      for (const name of candidates) {
+        const fullPath = path.join(path.dirname(output), name);
+        try {
+          const info = await stat(fullPath);
+          if (info.size >= 1024 && info.size <= MAX_BYTES) {
+            await verifyMp4(fullPath);
+            return fullPath;
+          }
+          failures.push("ไฟล์ที่ดาวน์โหลดมีขนาดไม่ถูกต้อง");
+        } catch (e) { failures.push(e.message); }
+      }
+      failures.push("yt-dlp จบการทำงานแต่ไม่พบไฟล์ MP4 ที่ตรวจสอบผ่าน");
+    } else {
+      failures.push((result.error || result.message || "ดาวน์โหลดไม่สำเร็จ").slice(-1200));
+    }
+  }
+  console.error("All yt-dlp attempts failed:", failures);
+  const last = failures[failures.length - 1] || "ไม่ทราบสาเหตุ";
+  throw new Error("ดาวน์โหลดหรือแปลงวิดีโอเป็น MP4 ไม่สำเร็จ: " + last.slice(-1400));
 }
 
 app.get("/health", (_req,res) => res.json({ ok:true, service:"TikTok MP4 Downloader" }));
@@ -65,15 +99,7 @@ app.post("/api/download", async (req,res) => {
     for (let i=0; i<urls.length; i++) {
       const prefix = String(i+1).padStart(2,"0");
       const output = path.join(dir, prefix + ".%(ext)s");
-      await runYtDlp(urls[i], output);
-      const found = (await readdir(dir)).filter(f => f.startsWith(prefix + ".") && !f.endsWith(".part"));
-      const mp4 = found.find(f => f.toLowerCase().endsWith(".mp4"));
-      if (!mp4) throw new Error("ระบบแปลงวิดีโอลำดับ " + (i+1) + " เป็น MP4 ไม่สำเร็จ");
-      const fullPath = path.join(dir,mp4);
-      const info = await stat(fullPath);
-      if (info.size < 1024) throw new Error("ไฟล์ลำดับ " + (i+1) + " มีขนาดเล็กผิดปกติหรือดาวน์โหลดไม่ครบ");
-      if (info.size > MAX_BYTES) throw new Error("ไฟล์ลำดับ " + (i+1) + " มีขนาดเกินกำหนด");
-      await verifyMp4(fullPath);
+      const fullPath = await runYtDlp(urls[i], output);
       files.push({ name: prefix + ".mp4", path:fullPath });
     }
     res.setHeader("Content-Type","application/zip");
