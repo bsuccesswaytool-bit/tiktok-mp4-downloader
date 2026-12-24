@@ -33,7 +33,7 @@ function verifyMp4(file) {
         const data = JSON.parse(out);
         const formats = (data.format?.format_name || "").split(",");
         const hasVideo = (data.streams || []).some(s => s.codec_type === "video");
-        if (!formats.includes("mp4") || !hasVideo) return reject(new Error("ไฟล์ที่ได้ไม่ใช่วิดีโอ MP4 ที่สมบูรณ์"));
+        if (!formats.includes("mp4") || !hasVideo) return reject(new Error("ตรวจไฟล์ไม่ผ่าน (container: " + (data.format?.format_name || "unknown") + ", video stream: " + hasVideo + ") ไฟล์ที่ได้จึงไม่ใช่วิดีโอ MP4 ที่สมบูรณ์"));
         resolve();
       } catch { reject(new Error("ไฟล์วิดีโอเสียหายหรือรูปแบบไม่ถูกต้อง")); }
     });
@@ -42,7 +42,7 @@ function verifyMp4(file) {
 
 function runYtDlp(url, output) {
   return new Promise((resolve, reject) => {
-    const args = ["--no-warnings","--no-playlist","--max-filesize",String(MAX_BYTES),"-f","bv*+ba/b","--merge-output-format","mp4","--recode-video","mp4","--postprocessor-args","VideoRemuxer:-movflags +faststart","-o",output,url];
+    const args = ["--no-warnings","--no-playlist","--no-part","--max-filesize",String(MAX_BYTES),"-f","bestvideo+bestaudio/best","--merge-output-format","mp4","--recode-video","mp4","-o",output,url];
     const child = spawn("yt-dlp", args, { stdio:["ignore","ignore","pipe"] });
     let err = "";
     child.stderr.on("data", d => { err += d.toString(); if (err.length > 6000) err = err.slice(-6000); });
