@@ -34,7 +34,12 @@ function verifyMp4(file) {
         const formats = (data.format?.format_name || "").split(",");
         const hasVideo = (data.streams || []).some(s => s.codec_type === "video");
         if (!formats.includes("mp4") || !hasVideo) return reject(new Error("ตรวจไฟล์ไม่ผ่าน (container: " + (data.format?.format_name || "unknown") + ", video stream: " + hasVideo + ") ไฟล์ที่ได้จึงไม่ใช่วิดีโอ MP4 ที่สมบูรณ์"));
-        resolve();
+        if (!formats.includes("mp4") || !hasVideo) return reject(new Error("ตรวจไฟล์ไม่ผ่าน (container: " + (data.format?.format_name || "unknown") + ", video stream: " + hasVideo + ")"));
+        const decode = spawn("ffmpeg", ["-v","error","-i",file,"-f","null","-"], { stdio:["ignore","ignore","pipe"] });
+        let decodeErr = "";
+        decode.stderr.on("data", d => { decodeErr += d.toString(); if (decodeErr.length > 1500) decodeErr = decodeErr.slice(-1500); });
+        decode.on("error", reject);
+        decode.on("close", code => code === 0 ? resolve() : reject(new Error("วิดีโอถอดรหัสไม่ผ่าน อาจดาวน์โหลดไม่ครบหรือไฟล์เสียหาย: " + decodeErr)));
       } catch { reject(new Error("ไฟล์วิดีโอเสียหายหรือรูปแบบไม่ถูกต้อง")); }
     });
   });
