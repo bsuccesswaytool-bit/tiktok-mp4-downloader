@@ -198,6 +198,11 @@ async function createZipForMcp(urls) {
   }
 }
 
+app.get("/mcp", (_req, res) => {
+  res.setHeader("Allow", "POST, OPTIONS");
+  res.status(405).type("application/json").send({ error: "MCP Streamable HTTP endpoint accepts POST requests only." });
+});
+
 app.post("/mcp", async (req, res) => {
   const body = req.body;
   if (!body || body.jsonrpc !== "2.0" || typeof body.method !== "string") {
