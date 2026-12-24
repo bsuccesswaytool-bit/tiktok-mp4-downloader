@@ -4,6 +4,8 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
+import { createWriteStream } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const app = express();
@@ -11,6 +13,8 @@ app.use(express.json({ limit: "256kb" }));
 const PORT = process.env.PORT || 8080;
 const MAX_URLS = 50;
 const MAX_BYTES = 200 * 1024 * 1024;
+const DOWNLOAD_TTL_MS = 30 * 60 * 1000;
+const readyDownloads = new Map();
 const allowedHosts = new Set(["tiktok.com","www.tiktok.com","m.tiktok.com","vm.tiktok.com","vt.tiktok.com"]);
 
 function validTikTokUrl(raw) {
@@ -133,6 +137,111 @@ async function runYtDlp(url, output) {
   const last = failures[failures.length - 1] || "ไม่ทราบสาเหตุ";
   throw new Error("ดาวน์โหลดวิดีโอจาก TikTok ไม่สำเร็จ: " + last.slice(-700) + "\\nข้อมูลฟอร์แมตที่ระบบได้รับ: " + diagnostic.slice(-1200));
 }
+
+
+function jsonRpc(res, id, result) {
+  res.status(200).type("application/json").send({ jsonrpc: "2.0", id: id ?? null, result });
+}
+function jsonRpcError(res, id, code, message) {
+  res.status(200).type("application/json").send({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
+}
+const mcpTools = [{
+  name: "download_tiktok_videos",
+  description: "ดาวน์โหลดวิดีโอ TikTok สาธารณะ 1–50 ลิงก์ ตรวจสอบว่าเป็น MP4 ที่มีวิดีโอและถอดรหัสได้ แล้วรวมเป็น ZIP ตั้งชื่อไฟล์ 01.mp4, 02.mp4 ตามลำดับลิงก์",
+  inputSchema: {
+    type: "object",
+    properties: { urls: { type: "array", minItems: 1, maxItems: 50, items: { type: "string", format: "uri", description: "ลิงก์วิดีโอ TikTok แบบ HTTPS" } } },
+    required: ["urls"],
+    additionalProperties: false
+  }
+}];
+
+async function createZipForMcp(urls) {
+  const dir = await mkdtemp(path.join(tmpdir(), "tiktok-mcp-"));
+  try {
+    const files = [];
+    for (let i = 0; i < urls.length; i++) {
+      const prefix = String(i + 1).padStart(2, "0");
+      const output = path.join(dir, prefix + ".%(ext)s");
+      const fullPath = await runYtDlp(urls[i], output);
+      files.push({ name: prefix + ".mp4", path: fullPath });
+    }
+    const zipPath = path.join(dir, "tiktok-videos.zip");
+    await new Promise((resolve, reject) => {
+      const output = createWriteStream(zipPath);
+      const archive = archiver("zip", { zlib: { level: 5 } });
+      output.on("close", resolve);
+      output.on("error", reject);
+      archive.on("error", reject);
+      archive.pipe(output);
+      for (const file of files) archive.file(file.path, { name: file.name });
+      archive.finalize().catch(reject);
+    });
+    const token = randomBytes(24).toString("hex");
+    readyDownloads.set(token, { zipPath, dir, expiresAt: Date.now() + DOWNLOAD_TTL_MS });
+    return { token, count: files.length };
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+app.post("/mcp", async (req, res) => {
+  const body = req.body;
+  if (!body || body.jsonrpc !== "2.0" || typeof body.method !== "string") {
+    return jsonRpcError(res, body?.id, -32600, "Invalid JSON-RPC request");
+  }
+  const { method, id, params = {} } = body;
+  if (method === "notifications/initialized" || method.startsWith("notifications/")) {
+    return res.status(202).end();
+  }
+  if (method === "initialize") {
+    return jsonRpc(res, id, {
+      protocolVersion: params.protocolVersion || "2025-03-26",
+      capabilities: { tools: {} },
+      serverInfo: { name: "tiktok-mp4-downloader", version: "1.0.0" },
+      instructions: "รับลิงก์ TikTok สาธารณะ 1–50 ลิงก์ เรียก download_tiktok_videos แล้วส่งลิงก์ ZIP ให้ผู้ใช้"
+    });
+  }
+  if (method === "ping") return jsonRpc(res, id, {});
+  if (method === "tools/list") return jsonRpc(res, id, { tools: mcpTools });
+  if (method === "tools/call") {
+    if (params.name !== "download_tiktok_videos") return jsonRpcError(res, id, -32602, "Unknown tool");
+    const urls = params.arguments?.urls;
+    if (!Array.isArray(urls) || urls.length < 1 || urls.length > MAX_URLS || !urls.every(u => typeof u === "string" && validTikTokUrl(u))) {
+      return jsonRpc(res, id, { content: [{ type: "text", text: "กรุณาส่งลิงก์ TikTok สาธารณะ HTTPS จำนวน 1–50 ลิงก์" }], isError: true });
+    }
+    try {
+      const { token, count } = await createZipForMcp(urls);
+      const downloadUrl = `https://${req.get("host")}/api/download/${token}`;
+      return jsonRpc(res, id, { content: [{ type: "text", text: JSON.stringify({ success: true, count, filename: "tiktok-videos.zip", download_url: downloadUrl, expires_in_minutes: 30, files: urls.map((_, i) => String(i + 1).padStart(2, "0") + ".mp4") }) }] });
+    } catch (error) {
+      return jsonRpc(res, id, { content: [{ type: "text", text: "ดาวน์โหลดไม่สำเร็จ: " + (error.message || "unknown error") }], isError: true });
+    }
+  }
+  return jsonRpcError(res, id, -32601, "Method not found");
+});
+
+app.get("/api/download/:token", async (req, res) => {
+  const item = readyDownloads.get(req.params.token);
+  if (!item || item.expiresAt < Date.now()) {
+    if (item) { readyDownloads.delete(req.params.token); await rm(item.dir, { recursive: true, force: true }).catch(() => {}); }
+    return res.status(404).json({ error: "ลิงก์ดาวน์โหลดหมดอายุหรือไม่ถูกต้อง" });
+  }
+  readyDownloads.delete(req.params.token);
+  res.download(item.zipPath, "tiktok-videos.zip", async () => {
+    await rm(item.dir, { recursive: true, force: true }).catch(() => {});
+  });
+});
+
+setInterval(async () => {
+  for (const [token, item] of readyDownloads) {
+    if (item.expiresAt < Date.now()) {
+      readyDownloads.delete(token);
+      await rm(item.dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+}, 60_000).unref();
 
 app.get("/health", (_req,res) => res.json({ ok:true, service:"TikTok MP4 Downloader" }));
 
