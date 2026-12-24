@@ -42,12 +42,12 @@ function verifyMp4(file) {
 
 function runYtDlp(url, output) {
   return new Promise((resolve, reject) => {
-    const args = ["--no-warnings","--no-playlist","--no-part","--max-filesize",String(MAX_BYTES),"--js-runtimes","node","--match-filter","hasvid","-f","bestvideo[ext=mp4]/bestvideo/best[ext=mp4]/best","--merge-output-format","mp4","--recode-video","mp4","--postprocessor-args","VideoConvertor:-movflags +faststart","-o",output,url];
+    const args = ["--verbose","--no-playlist","--no-part","--max-filesize",String(MAX_BYTES),"--user-agent","Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36","--js-runtimes","node","--match-filter","hasvid","-f","best[ext=mp4]/bestvideo+bestaudio/best","--merge-output-format","mp4","--recode-video","mp4","--postprocessor-args","VideoConvertor:-movflags +faststart","-o",output,url];
     const child = spawn("yt-dlp", args, { stdio:["ignore","ignore","pipe"] });
     let err = "";
     child.stderr.on("data", d => { err += d.toString(); if (err.length > 6000) err = err.slice(-6000); });
     child.on("error", reject);
-    child.on("close", code => code === 0 ? resolve() : reject(new Error(err || "ดาวน์โหลดไม่สำเร็จ")));
+    child.on("close", code => { if (code === 0) resolve(); else { console.error("yt-dlp failed:", err); reject(new Error((err || "ดาวน์โหลดไม่สำเร็จ").slice(-1800))); } });
   });
 }
 
