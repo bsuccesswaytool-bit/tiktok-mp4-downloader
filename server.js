@@ -46,7 +46,7 @@ function verifyMp4(file) {
 }
 
 async function runYtDlp(url, output) {
-  const selectors = ["bv*+ba/bv*", "bestvideo+bestaudio/bestvideo", "best[ext=mp4][vcodec!=none]", "best[vcodec!=none]"];
+  const selectors = ["bv*+ba/b", "best", "best[ext=mp4]", "worst"];
   const failures = [];
   for (let i = 0; i < selectors.length; i++) {
     const attemptOutput = output.replace("%(ext)s", "try" + (i + 1) + ".%(ext)s");
@@ -55,7 +55,6 @@ async function runYtDlp(url, output) {
       "--retries", "3", "--fragment-retries", "3", "--extractor-retries", "3",
       "--socket-timeout", "25", "--max-filesize", String(MAX_BYTES),
       "--js-runtimes", "node",
-      "--match-filter", "vcodec!=none",
       "-f", selectors[i], "--merge-output-format", "mp4", "--recode-video", "mp4",
       "--force-overwrites", "-o", attemptOutput, url
     ];
@@ -86,9 +85,17 @@ async function runYtDlp(url, output) {
       failures.push((result.error || result.message || "ดาวน์โหลดไม่สำเร็จ").slice(-1200));
     }
   }
-  console.error("All yt-dlp attempts failed:", failures);
+  const diagnostic = await new Promise(resolve => {
+    const child = spawn("yt-dlp", ["--no-warnings","--no-playlist","--list-formats",url], { stdio:["ignore","pipe","pipe"] });
+    let out = "";
+    child.stdout.on("data", d => { out += d.toString(); if (out.length > 3500) out = out.slice(-3500); });
+    child.stderr.on("data", d => { out += d.toString(); if (out.length > 3500) out = out.slice(-3500); });
+    child.on("error", () => resolve("ไม่สามารถอ่านรายการฟอร์แมตได้"));
+    child.on("close", () => resolve(out.trim() || "TikTok ไม่ส่งรายการฟอร์แมตกลับมา"));
+  });
+  console.error("All yt-dlp attempts failed:", failures, "Available formats:", diagnostic);
   const last = failures[failures.length - 1] || "ไม่ทราบสาเหตุ";
-  throw new Error("ดาวน์โหลดหรือแปลงวิดีโอเป็น MP4 ไม่สำเร็จ: " + last.slice(-1400));
+  throw new Error("TikTok ไม่พบฟอร์แมตที่เลือกได้: " + last.slice(-900) + "\\nรายการฟอร์แมตที่ระบบเห็น: " + diagnostic.slice(-2200));
 }
 
 app.get("/health", (_req,res) => res.json({ ok:true, service:"TikTok MP4 Downloader" }));
