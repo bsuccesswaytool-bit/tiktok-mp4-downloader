@@ -1,7 +1,7 @@
 import express from "express";
 import archiver from "archiver";
 import { spawn } from "node:child_process";
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,30 @@ function validTikTokUrl(raw) {
     const u = new URL(raw);
     return u.protocol === "https:" && [...allowedHosts].some(h => u.hostname === h || u.hostname.endsWith("." + h));
   } catch { return false; }
+}
+
+async function downloadViaTikwm(url, dir, prefix) {
+  const form = new URLSearchParams({ url, hd: "1" });
+  const response = await fetch("https://www.tikwm.com/api/", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "Mozilla/5.0" },
+    body: form,
+    signal: AbortSignal.timeout(30000)
+  });
+  if (!response.ok) throw new Error("TikWM ตอบกลับ HTTP " + response.status);
+  const payload = await response.json();
+  if (payload.code !== 0 || !payload.data) throw new Error("TikWM ไม่สามารถดึงวิดีโอนี้ได้: " + (payload.msg || "ไม่พบข้อมูล"));
+  if (Array.isArray(payload.data.images) && payload.data.images.length) throw new Error("ลิงก์นี้เป็นโพสต์รูปภาพ ไม่ใช่วิดีโอ");
+  const mediaUrl = payload.data.hdplay || payload.data.play;
+  if (typeof mediaUrl !== "string" || !mediaUrl.startsWith("https://")) throw new Error("TikWM ไม่ได้ส่งลิงก์วิดีโอที่ปลอดภัยกลับมา");
+  const media = await fetch(mediaUrl, { headers: { "user-agent": "Mozilla/5.0", "referer": "https://www.tikwm.com/" }, signal: AbortSignal.timeout(60000) });
+  if (!media.ok) throw new Error("ดาวน์โหลดจาก CDN ไม่สำเร็จ HTTP " + media.status);
+  const bytes = Buffer.from(await media.arrayBuffer());
+  if (bytes.length < 1024 || bytes.length > MAX_BYTES) throw new Error("ไฟล์จาก TikWM มีขนาดไม่ถูกต้องหรือเกิน 200 MB");
+  const output = path.join(dir, prefix + ".tikwm.mp4");
+  await writeFile(output, bytes);
+  await verifyMp4(output);
+  return output;
 }
 
 function verifyMp4(file) {
@@ -98,7 +122,13 @@ async function runYtDlp(url, output) {
   const hasVideoFormat = formatLines.some(line => /\\b(?:mp4|webm|mov)\\b/i.test(line) && /\\b(?:avc|h264|h265|hevc|vp9|vp09|av01|none)\\b/i.test(line) && !/audio only/i.test(line));
   const audioOnly = /audio only/i.test(diagnostic) && !hasVideoFormat;
   if (audioOnly) {
-    throw new Error("TikTok ส่งข้อมูลกลับมาเฉพาะไฟล์เสียง ไม่พบสตรีมวิดีโอ จึงยังสร้าง MP4 ที่มีภาพไม่ได้\\nโปรดลองลิงก์วิดีโอสาธารณะอื่น หรือตรวจสอบว่าลิงก์นี้เปิดดูเป็นวิดีโอได้โดยไม่ต้องเข้าสู่ระบบ");
+    try {
+      console.warn("yt-dlp returned audio only; trying TikWM fallback");
+      return await downloadViaTikwm(url, path.dirname(output), path.basename(output).split(".")[0]);
+    } catch (fallbackError) {
+      console.error("TikWM fallback failed:", fallbackError);
+      throw new Error("TikTok ไม่ส่งสตรีมวิดีโอให้ yt-dlp และบริการสำรองก็ดึงไม่ได้: " + fallbackError.message + "\\nโปรดลองลิงก์วิดีโอสาธารณะอื่น");
+    }
   }
   const last = failures[failures.length - 1] || "ไม่ทราบสาเหตุ";
   throw new Error("ดาวน์โหลดวิดีโอจาก TikTok ไม่สำเร็จ: " + last.slice(-700) + "\\nข้อมูลฟอร์แมตที่ระบบได้รับ: " + diagnostic.slice(-1200));
