@@ -60,6 +60,7 @@ async function downloadViaTikwm(url, dir, prefix) {
   return output;
 }
 
+// ตรวจ metadata เท่านั้น ไม่ถอดรหัสทั้งไฟล์ซ้ำเพื่อลดเวลาประมวลผล
 function verifyMp4(file) {
   return new Promise((resolve, reject) => {
     const child = spawn("ffprobe", ["-v","error","-show_entries","format=format_name","-show_entries","stream=codec_type","-of","json",file], { stdio:["ignore","pipe","pipe"] });
@@ -73,13 +74,8 @@ function verifyMp4(file) {
         const data = JSON.parse(out);
         const formats = (data.format?.format_name || "").split(",");
         const hasVideo = (data.streams || []).some(s => s.codec_type === "video");
-        if (!formats.includes("mp4") || !hasVideo) return reject(new Error("ตรวจไฟล์ไม่ผ่าน (container: " + (data.format?.format_name || "unknown") + ", video stream: " + hasVideo + ") ไฟล์ที่ได้จึงไม่ใช่วิดีโอ MP4 ที่สมบูรณ์"));
-        if (!formats.includes("mp4") || !hasVideo) return reject(new Error("ตรวจไฟล์ไม่ผ่าน (container: " + (data.format?.format_name || "unknown") + ", video stream: " + hasVideo + ")"));
-        const decode = spawn("ffmpeg", ["-v","error","-i",file,"-f","null","-"], { stdio:["ignore","ignore","pipe"] });
-        let decodeErr = "";
-        decode.stderr.on("data", d => { decodeErr += d.toString(); if (decodeErr.length > 1500) decodeErr = decodeErr.slice(-1500); });
-        decode.on("error", reject);
-        decode.on("close", code => code === 0 ? resolve() : reject(new Error("วิดีโอถอดรหัสไม่ผ่าน อาจดาวน์โหลดไม่ครบหรือไฟล์เสียหาย: " + decodeErr)));
+        if (!formats.includes("mp4") || !hasVideo) return reject(new Error("ไฟล์ที่ได้ไม่ใช่ MP4 ที่มีวิดีโอ"));
+        resolve();
       } catch { reject(new Error("ไฟล์วิดีโอเสียหายหรือรูปแบบไม่ถูกต้อง")); }
     });
   });
@@ -95,7 +91,7 @@ async function runYtDlp(url, output) {
     "--js-runtimes", "node",
     "--match-filter", "hasvid",
     "-f", "best[ext=mp4][vcodec!=none]/bestvideo+bestaudio/bestvideo",
-    "--merge-output-format", "mp4", "--recode-video", "mp4",
+    "--merge-output-format", "mp4",
     "--postprocessor-args", "VideoConvertor:-movflags +faststart",
     "--force-overwrites", "-o", output, url
   ];
@@ -146,6 +142,22 @@ async function downloadTikTok(url, output, dir, prefix) {
 }
 
 
+// ดาวน์โหลดพร้อมกัน 8 ลิงก์ และรักษาลำดับไฟล์เดิมใน ZIP
+async function mapWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function runWorker() {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => runWorker()));
+  return results;
+}
+
+
 function jsonRpc(res, id, result) {
   res.status(200).type("application/json").send({ jsonrpc: "2.0", id: id ?? null, result });
 }
@@ -166,13 +178,12 @@ const mcpTools = [{
 async function createZipForMcp(urls) {
   const dir = await mkdtemp(path.join(tmpdir(), "tiktok-mcp-"));
   try {
-    const files = [];
-    for (let i = 0; i < urls.length; i++) {
+    const files = await mapWithConcurrency(urls, 8, async (url, i) => {
       const prefix = String(i + 1).padStart(2, "0");
       const output = path.join(dir, prefix + ".%(ext)s");
-      const fullPath = await downloadTikTok(urls[i], output, dir, prefix);
-      files.push({ name: prefix + ".mp4", path: fullPath });
-    }
+      const fullPath = await downloadTikTok(url, output, dir, prefix);
+      return { name: prefix + ".mp4", path: fullPath };
+    });
     const zipPath = path.join(dir, "tiktok-videos.zip");
     await new Promise((resolve, reject) => {
       const output = createWriteStream(zipPath);
@@ -264,14 +275,13 @@ app.post("/api/download", async (req,res) => {
   }
 
   const dir = await mkdtemp(path.join(tmpdir(),"tiktok-dl-"));
-  const files = [];
   try {
-    for (let i=0; i<urls.length; i++) {
+    const files = await mapWithConcurrency(urls, 8, async (url, i) => {
       const prefix = String(i+1).padStart(2,"0");
       const output = path.join(dir, prefix + ".%(ext)s");
-      const fullPath = await downloadTikTok(urls[i], output, dir, prefix);
-      files.push({ name: prefix + ".mp4", path:fullPath });
-    }
+      const fullPath = await downloadTikTok(url, output, dir, prefix);
+      return { name: prefix + ".mp4", path:fullPath };
+    });
     res.setHeader("Content-Type","application/zip");
     res.setHeader("Content-Disposition",'attachment; filename="tiktok-videos.zip"');
     const zip = archiver("zip",{ zlib:{ level:5 } });
