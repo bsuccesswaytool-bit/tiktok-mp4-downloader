@@ -86,68 +86,49 @@ function verifyMp4(file) {
 }
 
 async function runYtDlp(url, output) {
-  const selectors = ["bv*+ba/b", "best", "best[ext=mp4]", "worst"];
-  const failures = [];
-  for (let i = 0; i < selectors.length; i++) {
-    const attemptOutput = output.replace("%(ext)s", "try" + (i + 1) + ".%(ext)s");
-    const args = [
-      "--no-playlist", "--no-warnings", "--no-progress",
-      "--retries", "3", "--fragment-retries", "3", "--extractor-retries", "3",
-      "--socket-timeout", "25", "--max-filesize", String(MAX_BYTES),
-      "--js-runtimes", "node",
-      "-f", selectors[i], "--merge-output-format", "mp4", "--recode-video", "mp4",
-      "--force-overwrites", "-o", attemptOutput, url
-    ];
-    const result = await new Promise(resolve => {
-      const child = spawn("yt-dlp", args, { stdio:["ignore","ignore","pipe"] });
-      let err = "";
-      child.stderr.on("data", d => { err += d.toString(); if (err.length > 6000) err = err.slice(-6000); });
-      child.on("error", e => resolve({ code: -1, error: e.message }));
-      child.on("close", code => resolve({ code, error: err }));
-    });
-    if (result.code === 0) {
-      const expectedPrefix = path.basename(attemptOutput).split("%")[0];
-      const candidates = (await readdir(path.dirname(output)))
-        .filter(name => name.startsWith(expectedPrefix) && name.toLowerCase().endsWith(".mp4"));
-      for (const name of candidates) {
-        const fullPath = path.join(path.dirname(output), name);
-        try {
-          const info = await stat(fullPath);
-          if (info.size >= 1024 && info.size <= MAX_BYTES) {
-            await verifyMp4(fullPath);
-            return fullPath;
-          }
-          failures.push("ไฟล์ที่ดาวน์โหลดมีขนาดไม่ถูกต้อง");
-        } catch (e) { failures.push(e.message); }
-      }
-      failures.push("yt-dlp จบการทำงานแต่ไม่พบไฟล์ MP4 ที่ตรวจสอบผ่าน");
-    } else {
-      failures.push((result.error || result.message || "ดาวน์โหลดไม่สำเร็จ").slice(-1200));
-    }
-  }
-  const diagnostic = await new Promise(resolve => {
-    const child = spawn("yt-dlp", ["--no-warnings","--no-playlist","--list-formats",url], { stdio:["ignore","pipe","pipe"] });
-    let out = "";
-    child.stdout.on("data", d => { out += d.toString(); if (out.length > 3500) out = out.slice(-3500); });
-    child.stderr.on("data", d => { out += d.toString(); if (out.length > 3500) out = out.slice(-3500); });
-    child.on("error", () => resolve("ไม่สามารถอ่านรายการฟอร์แมตได้"));
-    child.on("close", () => resolve(out.trim() || "TikTok ไม่ส่งรายการฟอร์แมตกลับมา"));
+  const args = [
+    "--no-warnings", "--no-playlist", "--no-part",
+    "--max-filesize", String(MAX_BYTES),
+    "--socket-timeout", "20",
+    "--retries", "2", "--fragment-retries", "2", "--extractor-retries", "2",
+    "--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+    "--js-runtimes", "node",
+    "--match-filter", "hasvid",
+    "-f", "best[ext=mp4][vcodec!=none]/bestvideo+bestaudio/bestvideo",
+    "--merge-output-format", "mp4", "--recode-video", "mp4",
+    "--postprocessor-args", "VideoConvertor:-movflags +faststart",
+    "--force-overwrites", "-o", output, url
+  ];
+
+  const result = await new Promise(resolve => {
+    const child = spawn("yt-dlp", args, { stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    child.stderr.on("data", d => { err += d.toString(); if (err.length > 6000) err = err.slice(-6000); });
+    child.on("error", e => resolve({ code: -1, error: e.message }));
+    child.on("close", code => resolve({ code, error: err }));
   });
-  console.error("All yt-dlp attempts failed:", failures, "Available formats:", diagnostic);
-  const formatLines = diagnostic.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
-  const hasVideoFormat = formatLines.some(line => /\\b(?:mp4|webm|mov)\\b/i.test(line) && /\\b(?:avc|h264|h265|hevc|vp9|vp09|av01|none)\\b/i.test(line) && !/audio only/i.test(line));
-  const audioOnly = /audio only/i.test(diagnostic) && !hasVideoFormat;
-  if (audioOnly) {
+
+  if (result.code !== 0) {
+    console.error("yt-dlp failed:", result.error);
+    throw new Error((result.error || "ดาวน์โหลดไม่สำเร็จ").slice(-1800));
+  }
+
+  const prefix = path.basename(output).split("%")[0];
+  const candidates = (await readdir(path.dirname(output)))
+    .filter(name => name.startsWith(prefix) && name.toLowerCase().endsWith(".mp4"));
+  for (const name of candidates) {
+    const fullPath = path.join(path.dirname(output), name);
     try {
-      console.warn("yt-dlp returned audio only; trying TikWM fallback");
-      return await downloadViaTikwm(url, path.dirname(output), path.basename(output).split(".")[0]);
-    } catch (fallbackError) {
-      console.error("TikWM fallback failed:", fallbackError);
-      throw new Error("TikTok ไม่ส่งสตรีมวิดีโอให้ yt-dlp และบริการสำรองก็ดึงไม่ได้: " + fallbackError.message + "\\nโปรดลองลิงก์วิดีโอสาธารณะอื่น");
+      const info = await stat(fullPath);
+      if (info.size >= 1024 && info.size <= MAX_BYTES) {
+        await verifyMp4(fullPath);
+        return fullPath;
+      }
+    } catch (error) {
+      console.warn("Rejected downloaded file:", error.message);
     }
   }
-  const last = failures[failures.length - 1] || "ไม่ทราบสาเหตุ";
-  throw new Error("ดาวน์โหลดวิดีโอจาก TikTok ไม่สำเร็จ: " + last.slice(-700) + "\\nข้อมูลฟอร์แมตที่ระบบได้รับ: " + diagnostic.slice(-1200));
+  throw new Error("ดาวน์โหลดเสร็จแต่ไม่พบไฟล์ MP4 ที่มีวิดีโอสมบูรณ์ กรุณาลองลิงก์อื่น");
 }
 
 
