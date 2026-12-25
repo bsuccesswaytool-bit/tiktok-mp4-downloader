@@ -36,17 +36,46 @@ function validTikTokUrl(raw) {
   } catch { return false; }
 }
 
+// TikWM Free API จำกัด 1 request/second: จัดคิวส่วนกลางทุก worker ก่อนเรียก API
+let tikwmQueue = Promise.resolve();
+let tikwmNextRequestAt = 0;
+function waitForTikwmSlot() {
+  const slot = tikwmQueue.then(async () => {
+    const delay = Math.max(0, tikwmNextRequestAt - Date.now());
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    tikwmNextRequestAt = Date.now() + 1100;
+  });
+  tikwmQueue = slot.catch(() => {});
+  return slot;
+}
+
 async function downloadViaTikwm(url, dir, prefix) {
   const form = new URLSearchParams({ url, hd: "1" });
-  const response = await fetch("https://www.tikwm.com/api/", {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "Mozilla/5.0" },
-    body: form,
-    signal: AbortSignal.timeout(30000)
-  });
-  if (!response.ok) throw new Error("TikWM ตอบกลับ HTTP " + response.status);
-  const payload = await response.json();
-  if (payload.code !== 0 || !payload.data) throw new Error("TikWM ไม่สามารถดึงวิดีโอนี้ได้: " + (payload.msg || "ไม่พบข้อมูล"));
+  let payload;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await waitForTikwmSlot();
+    const response = await fetch("https://www.tikwm.com/api/", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "Mozilla/5.0" },
+      body: form,
+      signal: AbortSignal.timeout(30000)
+    });
+    if (response.status === 429) {
+      if (attempt === 2) throw new Error("TikWM จำกัดจำนวนคำขอ (Rate Limit) กรุณาลองใหม่ภายหลัง");
+      await new Promise(resolve => setTimeout(resolve, 2000 * (attempt + 1)));
+      continue;
+    }
+    if (!response.ok) throw new Error("TikWM ตอบกลับ HTTP " + response.status);
+    payload = await response.json();
+    const rateLimited = payload?.code !== 0 && /rate|limit|频繁|请求过快/i.test(String(payload?.msg || ""));
+    if (rateLimited) {
+      if (attempt === 2) throw new Error("TikWM Free API จำกัดจำนวนคำขอ กรุณาลองใหม่ภายหลัง");
+      await new Promise(resolve => setTimeout(resolve, 2000 * (attempt + 1)));
+      continue;
+    }
+    break;
+  }
+  if (payload?.code !== 0 || !payload.data) throw new Error("TikWM ไม่สามารถดึงวิดีโอนี้ได้: " + (payload?.msg || "ไม่พบข้อมูล"));
   if (Array.isArray(payload.data.images) && payload.data.images.length) throw new Error("ลิงก์นี้เป็นโพสต์รูปภาพ ไม่ใช่วิดีโอ");
   const mediaUrl = payload.data.hdplay || payload.data.play;
   if (typeof mediaUrl !== "string" || !mediaUrl.startsWith("https://")) throw new Error("TikWM ไม่ได้ส่งลิงก์วิดีโอที่ปลอดภัยกลับมา");
