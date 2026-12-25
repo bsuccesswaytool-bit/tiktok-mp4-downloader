@@ -131,6 +131,20 @@ async function runYtDlp(url, output) {
   throw new Error("ดาวน์โหลดเสร็จแต่ไม่พบไฟล์ MP4 ที่มีวิดีโอสมบูรณ์ กรุณาลองลิงก์อื่น");
 }
 
+// ใช้ TikWM เป็น fallback เมื่อ yt-dlp ดึงวิดีโอไม่ได้หรือได้ไฟล์ที่ไม่สมบูรณ์
+async function downloadTikTok(url, output, dir, prefix) {
+  try {
+    return await runYtDlp(url, output);
+  } catch (ytError) {
+    console.warn("yt-dlp failed; trying TikWM fallback:", ytError.message);
+    try {
+      return await downloadViaTikwm(url, dir, prefix);
+    } catch (tikwmError) {
+      throw new Error("ดาวน์โหลดด้วย yt-dlp ไม่สำเร็จ และ TikWM fallback ก็ไม่สำเร็จ: " + tikwmError.message);
+    }
+  }
+}
+
 
 function jsonRpc(res, id, result) {
   res.status(200).type("application/json").send({ jsonrpc: "2.0", id: id ?? null, result });
@@ -156,7 +170,7 @@ async function createZipForMcp(urls) {
     for (let i = 0; i < urls.length; i++) {
       const prefix = String(i + 1).padStart(2, "0");
       const output = path.join(dir, prefix + ".%(ext)s");
-      const fullPath = await runYtDlp(urls[i], output);
+      const fullPath = await downloadTikTok(urls[i], output, dir, prefix);
       files.push({ name: prefix + ".mp4", path: fullPath });
     }
     const zipPath = path.join(dir, "tiktok-videos.zip");
@@ -255,7 +269,7 @@ app.post("/api/download", async (req,res) => {
     for (let i=0; i<urls.length; i++) {
       const prefix = String(i+1).padStart(2,"0");
       const output = path.join(dir, prefix + ".%(ext)s");
-      const fullPath = await runYtDlp(urls[i], output);
+      const fullPath = await downloadTikTok(urls[i], output, dir, prefix);
       files.push({ name: prefix + ".mp4", path:fullPath });
     }
     res.setHeader("Content-Type","application/zip");
